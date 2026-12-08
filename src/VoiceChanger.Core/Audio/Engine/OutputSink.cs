@@ -12,7 +12,7 @@ namespace VoiceChanger.Core.Audio.Engine;
 /// </summary>
 public sealed class OutputSink : IDisposable
 {
-    private readonly MonoRing _ring;
+    private readonly ElasticRing _ring;
     private readonly WasapiOut _out;
     private readonly MMDevice _device;
     private readonly int _targetFill, _highWater;
@@ -39,7 +39,7 @@ public sealed class OutputSink : IDisposable
 
         _targetFill = sourceSampleRate * bufferMs * 2 / 1000;
         _highWater = sourceSampleRate * bufferMs * 8 / 1000;
-        _ring = new MonoRing(sourceSampleRate, sourceSampleRate * 4);
+        _ring = new ElasticRing(sourceSampleRate, sourceSampleRate * 4, _targetFill);
 
         ISampleProvider chain = _ring;
         if (DeviceSampleRate != sourceSampleRate)
@@ -60,7 +60,7 @@ public sealed class OutputSink : IDisposable
         Log.Info("Output", $"Sink started: {Name} ({DeviceSampleRate} Hz, {DeviceChannels} ch, src {sourceSampleRate} Hz, buffer {bufferMs} ms)");
     }
 
-    private int _dropPhase;
+    private int _loggedUnderruns;
 
     public void Write(ReadOnlySpan<float> mono)
     {
@@ -72,25 +72,14 @@ public sealed class OutputSink : IDisposable
             _ring.Discard(fill - _targetFill);
             DriftCorrections++;
             Log.Debug("Output", $"{Name}: backlog reset #{DriftCorrections} ({fill} samples)");
-            _ring.Write(mono);
-            return;
         }
-        if (fill > _targetFill + _targetFill / 2)
-        {
-            // Render clock slightly slower than capture clock: shed one sample per 96 (about 1 %)
-            // until the backlog is back at target. Inaudible for speech, unlike dropping whole chunks.
-            Span<float> thinned = stackalloc float[mono.Length];
-            int n = 0;
-            for (int i = 0; i < mono.Length; i++)
-            {
-                if (++_dropPhase >= 96) { _dropPhase = 0; continue; }
-                thinned[n++] = mono[i];
-            }
-            DriftCorrections++;
-            _ring.Write(thinned.Slice(0, n));
-            return;
-        }
+        // normal clock drift is absorbed smoothly by the ring's adaptive read rate
         _ring.Write(mono);
+
+        int underruns = _ring.Underruns;
+        if (underruns != _loggedUnderruns && (underruns <= 5 || underruns % 100 == 0))
+            Log.Debug("Output", $"{Name}: underrun #{underruns} (buffer ran dry, faded out and refilled)");
+        _loggedUnderruns = underruns;
     }
 
     private void OnPlaybackStopped(object? sender, StoppedEventArgs e)
@@ -107,76 +96,6 @@ public sealed class OutputSink : IDisposable
         try { _out.PlaybackStopped -= OnPlaybackStopped; _out.Stop(); } catch { /* ignore */ }
         try { _out.Dispose(); } catch { /* ignore */ }
         try { _device.Dispose(); } catch { /* ignore */ }
-    }
-
-    /// <summary>Thread-safe mono float ring buffer exposed as an ISampleProvider (pads with silence on underrun).</summary>
-    private sealed class MonoRing : ISampleProvider
-    {
-        private readonly float[] _buf;
-        private int _read, _write, _count;
-        private readonly object _lock = new();
-
-        public MonoRing(int sampleRate, int capacity)
-        {
-            _buf = new float[capacity];
-            WaveFormat = WaveFormat.CreateIeeeFloatWaveFormat(sampleRate, 1);
-        }
-
-        public WaveFormat WaveFormat { get; }
-        public float Volume { get; set; } = 1f;
-        public int Count { get { lock (_lock) return _count; } }
-        public int Underruns { get; private set; }
-
-        public void Write(ReadOnlySpan<float> data)
-        {
-            lock (_lock)
-            {
-                foreach (var v in data)
-                {
-                    if (_count == _buf.Length) { _read = (_read + 1) % _buf.Length; _count--; }
-                    _buf[_write] = v;
-                    _write = (_write + 1) % _buf.Length;
-                    _count++;
-                }
-            }
-        }
-
-        public void WriteZeros(int n)
-        {
-            Span<float> z = stackalloc float[Math.Min(n, 1024)];
-            while (n > 0) { int c = Math.Min(n, z.Length); Write(z.Slice(0, c)); n -= c; }
-        }
-
-        public void Discard(int n)
-        {
-            lock (_lock)
-            {
-                n = Math.Min(n, _count);
-                _read = (_read + n) % _buf.Length;
-                _count -= n;
-            }
-        }
-
-        public int Read(float[] buffer, int offset, int count)
-        {
-            lock (_lock)
-            {
-                int n = Math.Min(count, _count);
-                float vol = Volume;
-                for (int i = 0; i < n; i++)
-                {
-                    buffer[offset + i] = _buf[_read] * vol;
-                    _read = (_read + 1) % _buf.Length;
-                }
-                _count -= n;
-                if (n < count)
-                {
-                    Array.Clear(buffer, offset + n, count - n);
-                    if (n == 0) Underruns++;
-                }
-                return count;
-            }
-        }
     }
 
     /// <summary>Copies a mono source to N output channels.</summary>
