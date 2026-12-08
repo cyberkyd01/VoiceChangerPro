@@ -101,7 +101,7 @@ Choose **one** of these options.
    ```powershell
    $setup = "$env:USERPROFILE\Downloads\VoiceChangerPro-Windows-Setup.exe"
    curl.exe -L -o $setup https://github.com/cyberkyd01/VoiceChangerPro/releases/download/v1.1.2/VoiceChangerPro-Windows-Setup.exe
-   (Get-FileHash $setup -Algorithm SHA256).Hash -eq '073DEEE4AFD0E9F6E4540CA823BEE63A820DEFAF29B850E3B9327169EB7D7AC7'
+   (Get-FileHash $setup -Algorithm SHA256).Hash -eq '87C0F92BD5CB5067CD252E648342C0AE3250324D90FB00BD4E5DC296CF161207'
    ```
 
    The last line must print `True`. If it prints `False`, delete the file and download it again.
@@ -136,7 +136,7 @@ writes nothing outside your user profile. Install VB-CABLE separately ([step 1](
 $dir = "$env:USERPROFILE\VoiceChangerPro-Portable"
 New-Item -ItemType Directory -Force -Path $dir | Out-Null
 curl.exe -L -o "$dir\VoiceChangerPro.exe" https://github.com/cyberkyd01/VoiceChangerPro/releases/download/v1.1.2/VoiceChangerPro-Windows-Portable.exe
-(Get-FileHash "$dir\VoiceChangerPro.exe" -Algorithm SHA256).Hash -eq '0D52D8D88B9A385A5F734CBBD6335FD654BCC8919C673D98A600EDA614B897AC'
+(Get-FileHash "$dir\VoiceChangerPro.exe" -Algorithm SHA256).Hash -eq '82B52B56D946CE21C6AB7CC266421246BC8F82D6D120086B25FD59B881B86185'
 ```
 
 The last line must print `True`. Start it with:
